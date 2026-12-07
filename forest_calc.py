@@ -26,13 +26,16 @@ SLOPE_LABELS = [
 
 
 def prepare_dataframe(df):
-    """Return a copy with required numeric columns (and optional slope_deg) coerced to numeric."""
+    """Return a copy with numeric columns coerced cleanly and text columns stripped."""
     out = df.copy()
     for col in NUMERIC_REQUIRED:
         if col in out.columns:
             out[col] = pd.to_numeric(out[col], errors="coerce")
     if "slope_deg" in out.columns:
         out["slope_deg"] = pd.to_numeric(out["slope_deg"], errors="coerce")
+    for col in ["species", "family", "condition", "compartment"]:
+        if col in out.columns:
+            out[col] = out[col].fillna("Unknown").astype(str).str.strip()
     return out
 
 
@@ -77,7 +80,7 @@ def validate(df):
 
 def basal_area(dbh_cm):
     """Basal area in m² per tree: BA = pi/4 * (DBH/100)^2."""
-    return np.pi / 4 * (np.asarray(dbh_cm, dtype=float) / 100.0) ** 2
+    return np.pi / 4.0 * (np.asarray(dbh_cm, dtype=float) / 100.0) ** 2
 
 
 def stand_metrics(df, area_ha):
@@ -91,7 +94,7 @@ def stand_metrics(df, area_ha):
             "Species richness (S)": 0.0,
         }
     return {
-        "Stem density (N/ha)": len(df) / area_ha,
+        "Stem density (N/ha)": float(len(df) / area_ha),
         "Basal area (m²/ha)": float(basal_area(df["dbh_cm"]).sum() / area_ha),
         "Mean DBH (cm)": float(df["dbh_cm"].mean()),
         "Mean height (m)": float(df["height_m"].mean()),
@@ -99,21 +102,38 @@ def stand_metrics(df, area_ha):
     }
 
 
+def dipterocarp_share(df):
+    """Return percentage of stems and basal area belonging to Dipterocarpaceae."""
+    if df.empty:
+        return {"stem_pct": 0.0, "ba_pct": 0.0}
+    dip = df["family"].astype(str).str.strip().str.lower() == "dipterocarpaceae"
+    ba = basal_area(df["dbh_cm"])
+    total_ba = float(ba.sum())
+    return {
+        "stem_pct": float(100.0 * dip.mean()),
+        "ba_pct": float(100.0 * ba[dip.to_numpy()].sum() / total_ba) if total_ba > 0 else 0.0,
+    }
+
+
 def diversity(df):
-    """Shannon-Wiener H' and Simpson 1-D diversity indices."""
+    """Shannon-Wiener H', Pielou's Evenness J', and Simpson 1-D diversity indices."""
     if df.empty:
         return {
             "Shannon-Wiener H' = -Σ pi·ln(pi)": np.nan,
             "Simpson 1-D = 1-Σ n(n-1)/N(N-1)": np.nan,
+            "Pielou Evenness J' = H'/ln(S)": np.nan,
         }
     n = df["species"].value_counts().to_numpy(dtype=float)
     N = n.sum()
     p = n / N
+    h_prime = float(-(p * np.log(p)).sum())
+    simpson = float(1.0 - (n * (n - 1.0)).sum() / (N * (N - 1.0))) if N > 1 else np.nan
+    s_count = len(n)
+    evenness = float(h_prime / np.log(s_count)) if s_count > 1 else np.nan
     return {
-        "Shannon-Wiener H' = -Σ pi·ln(pi)": float(-(p * np.log(p)).sum()),
-        "Simpson 1-D = 1-Σ n(n-1)/N(N-1)": (
-            float(1.0 - (n * (n - 1.0)).sum() / (N * (N - 1.0))) if N > 1 else np.nan
-        ),
+        "Shannon-Wiener H' = -Σ pi·ln(pi)": h_prime,
+        "Simpson 1-D = 1-Σ n(n-1)/N(N-1)": simpson,
+        "Pielou Evenness J' = H'/ln(S)": evenness,
     }
 
 
